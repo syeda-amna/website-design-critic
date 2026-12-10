@@ -1,0 +1,62 @@
+name: Keep Streamlit app awake
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"   # every 6 hours (UTC)
+  workflow_dispatch:          # lets you run it by hand from the Actions tab
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APP_URL: https://website-design-critic-57srwbbohjendnvgbms6c5.streamlit.app/
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Open the app (and wake it if asleep)
+        shell: python
+        run: |
+          import os
+          from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+
+          url = os.environ["APP_URL"]
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+              page.wait_for_timeout(5_000)
+
+              button = page.get_by_role("button", name="Yes, get this app back up!")
+              if button.count() > 0:
+                  print("App was asleep - clicking wake-up button")
+                  button.first.click()
+                  page.wait_for_timeout(5_000)
+              else:
+                  print("App is already awake")
+
+              # Stay on the page so Streamlit sees a real session and the app finishes booting
+              try:
+                  page.wait_for_selector("iframe, [data-testid='stApp']", timeout=180_000)
+              except PWTimeout:
+                  print("App UI did not appear within 3 minutes (it may still be starting)")
+              page.wait_for_timeout(30_000)
+
+              page.screenshot(path="app.png", full_page=True)
+              browser.close()
+
+      - name: Save screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-screenshot
+          path: app.png
+          if-no-files-found: ignore
